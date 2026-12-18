@@ -368,6 +368,7 @@
                                 <option value="Penerimaan">Penerimaan</option>
                                 <option value="Pengeluaran">Pengeluaran</option>
                                 <option value="Mutasi">Mutasi</option>
+                                <option value="Pelepasan Pembatasan">Pelepasan Pembatasan</option>
                             </select>
 
                             <select id="filter-tahun-buku" onchange="renderBukuBesar()" class="border border-gray-300 rounded-lg p-2 text-sm focus:ring-emerald-500 bg-white shadow-sm font-medium w-full sm:w-auto">
@@ -479,15 +480,18 @@
                             </div>
                         </div>
 
-                        <h3 class="text-lg font-bold text-center underline mb-1">LAPORAN AKTIVITAS (LABA/RUGI)</h3>
+                        <h3 class="text-lg font-bold text-center underline mb-1">LAPORAN AKTIVITAS (ISAK 35)</h3>
                         <p class="text-center text-sm font-bold text-gray-600 mb-4" id="periode-laporan-teks">PERIODE: KESELURUHAN</p>
+                        <div id="peringatan-lap" class="hidden no-print mb-4 text-sm"></div>
                         
                         <div class="overflow-x-auto w-full">
                             <table class="w-full mb-10 text-sm border-collapse border border-gray-300">
                                 <thead>
                                     <tr class="bg-gray-200">
-                                        <th class="p-3 border border-gray-300 text-left w-3/4">DESKRIPSI AKUN</th>
-                                        <th class="p-3 border border-gray-300 text-right w-1/4">JUMLAH (Rp)</th>
+                                        <th class="p-3 border border-gray-300 text-left w-2/5">DESKRIPSI AKUN</th>
+                                        <th class="p-3 border border-gray-300 text-right">TANPA PEMBATASAN (Rp)</th>
+                                        <th class="p-3 border border-gray-300 text-right">DENGAN PEMBATASAN (Rp)</th>
+                                        <th class="p-3 border border-gray-300 text-right">JUMLAH (Rp)</th>
                                     </tr>
                                 </thead>
                                 <tbody id="tb-aktivitas">
@@ -1125,7 +1129,7 @@
             if(tbRecent) {
                 tbRecent.innerHTML = '';
                 G_RIWAYAT.slice(0,5).forEach(tx => {
-                    let c = tx.type === 'Penerimaan' ? 'text-emerald-600 bg-emerald-50' : 'text-red-600 bg-red-50';
+                    let c = tx.type === 'Penerimaan' ? 'text-emerald-600 bg-emerald-50' : (tx.type === 'Pengeluaran' ? 'text-red-600 bg-red-50' : 'text-slate-600 bg-slate-100');
                     tbRecent.innerHTML += `<tr class="border-b"><td class="p-3 whitespace-nowrap">${formatTgl(tx.date)}</td><td class="p-3 font-medium">${tx.activity}</td><td class="p-3"><span class="px-2 py-1 rounded text-[10px] font-bold ${c}">${tx.type}</span></td><td class="p-3 text-right font-bold">${formatRp(tx.totalAmount)}</td></tr>`;
                 });
             }
@@ -1303,7 +1307,7 @@
             filtered.forEach((tx, i) => {
                 if(tx.type === 'Penerimaan') totalSaldo += tx.totalAmount; else if(tx.type === 'Pengeluaran') totalSaldo -= tx.totalAmount;
                 let rincian = tx.entries.map(e => `<div class="rincian-item"><span class="${e.debit > 0 ? 'font-bold' : 'ml-4 text-gray-500'}">${e.kode} - ${e.nama}</span><span class="${e.debit > 0 ? 'text-blue-600' : 'text-red-500'} font-medium">${formatRp(e.debit || e.kredit)}</span></div>`).join('');
-                let c = tx.type === 'Penerimaan' ? 'text-emerald-600 bg-emerald-50' : 'text-red-600 bg-red-50';
+                let c = tx.type === 'Penerimaan' ? 'text-emerald-600 bg-emerald-50' : (tx.type === 'Pengeluaran' ? 'text-red-600 bg-red-50' : 'text-slate-600 bg-slate-100');
                 tb.innerHTML += `<tr class="border-b hover:bg-gray-50 transition"><td class="p-3 text-center align-top">${i+1}</td><td class="p-3 text-center align-top whitespace-nowrap">${formatTgl(tx.date)}</td><td class="p-3 text-center align-top"><span class="px-2 py-1 rounded-full text-[10px] font-bold ${c}">${tx.type}</span></td><td class="p-3 align-top"><div class="font-bold text-gray-800">${tx.activity}</div><div class="text-xs text-gray-500 mt-1">${tx.desc}</div></td><td class="p-3 align-top bg-gray-50/50 print:bg-transparent">${rincian}</td><td class="p-3 text-right align-top font-bold whitespace-nowrap">${formatRp(tx.totalAmount)}</td></tr>`;
             });
             const lblB = document.getElementById('label-bulan-buku').innerText.toUpperCase(), lblT = thn === 'Semua' ? '' : thn;
@@ -1318,7 +1322,14 @@
             const maxM = bln.length > 0 ? Math.max(...bln.map(Number)).toString().padStart(2, '0') : '00';
 
             let rep = { aset: [], kewajiban: [], ekuitas: [], pendapatan: [], beban: [], totAset: 0, totKewajiban: 0, totEkuitasAwal: 0, totPendapatan: 0, totBeban: 0, surplusDefisit: 0, totEkuitasAkhir: 0 };
-            let coaMap = {}; G_COA.forEach(c => { coaMap[c.kode] = { ...c, saldo: 0 }; });
+            let coaMap = {}; G_COA.forEach(c => { coaMap[c.kode] = { ...c, saldo: 0, tanpa: 0, dengan: 0 }; });
+            let priorT = 0, priorD = 0, relAkt = 0;
+            // Pembatasan bawaan per akun pendapatan bila kolom "Pembatasan" di DataJurnal kosong (samakan dengan backend)
+            const PEMB_DEFAULT = { '4001': 'tanpa', '4002': 'dengan', '4003': 'dengan', '4004': 'dengan', '4005': 'dengan' };
+            const pembEntri = (e) => {
+                const p = String(e.pembatasan || '').trim().toLowerCase();
+                return (p === 'dengan' || p === 'tanpa') ? p : (PEMB_DEFAULT[e.kode] || 'tanpa');
+            };
 
             G_RIWAYAT.forEach(tx => {
                 if(!tx.date) return;
@@ -1334,10 +1345,15 @@
                     let acc = coaMap[e.kode];
                     if(acc) {
                         let mut = (acc.saldoNormal === 'Debit') ? (e.debit - e.kredit) : (e.kredit - e.debit);
-                        if(acc.kategori === 'Pendapatan' || acc.kategori === 'Beban') {
-                            if(isAkt) acc.saldo += mut; 
-                            else if(isNer) rep.totEkuitasAwal += (acc.kategori === 'Pendapatan' ? mut : -mut);
+                        if(acc.kategori === 'Pendapatan') {
+                            const pb = pembEntri(e);
+                            if(isAkt) { acc.saldo += mut; if(pb === 'dengan') acc.dengan += mut; else acc.tanpa += mut; }
+                            else if(isNer) { rep.totEkuitasAwal += mut; if(pb === 'dengan') priorD += mut; else priorT += mut; }
+                        } else if(acc.kategori === 'Beban') {
+                            if(isAkt) { acc.saldo += mut; acc.tanpa += mut; }
+                            else if(isNer) { rep.totEkuitasAwal -= mut; priorT -= mut; }
                         } else { if(isNer) acc.saldo += mut; }
+                        if(isAkt && tx.type === 'Pelepasan Pembatasan' && e.kode === '3100') relAkt += (e.debit - e.kredit);
                     }
                 });
             });
@@ -1364,15 +1380,49 @@
             document.getElementById('periode-neraca-teks').innerText = `PER: ${pNer}`;
 
             const tbAkt = document.getElementById('tb-aktivitas');
+            // ===== ISAK 35: pemisahan Tanpa / Dengan Pembatasan =====
+            const penghT = rep.pendapatan.reduce((a, c) => a + c.tanpa, 0);
+            const penghD = rep.pendapatan.reduce((a, c) => a + c.dengan, 0);
+            const bebanT = rep.totBeban;
+            const surT = penghT + relAkt - bebanT;      // surplus kolom Tanpa Pembatasan
+            const surD = penghD - relAkt;               // surplus kolom Dengan Pembatasan
+            const sal3000 = coaMap['3000'] ? coaMap['3000'].saldo : 0, sal3100 = coaMap['3100'] ? coaMap['3100'].saldo : 0;
+            const akhirT = sal3000 + priorT + penghT - bebanT;
+            const akhirD = sal3100 + priorD + penghD;
+            const awalT = akhirT - surT, awalD = akhirD - surD;
+
+            const r4 = (label, t, d, o = {}) => {
+                const bg = o.bg ? ` ${o.bg}` : '';
+                const lc = o.indent ? 'p-2 pl-6' : 'p-3 font-bold';
+                const nc = o.indent ? 'p-2' : 'p-3 font-bold' + (o.big ? ' text-lg' : '');
+                return `<tr class="${bg}"><td class="${lc} border border-gray-300${o.big ? ' text-lg' : ''}">${label}</td><td class="${nc} border border-gray-300 text-right whitespace-nowrap">${formatRp(t)}</td><td class="${nc} border border-gray-300 text-right whitespace-nowrap">${formatRp(d)}</td><td class="${nc} border border-gray-300 text-right whitespace-nowrap">${formatRp(t + d)}</td></tr>`;
+            };
+            const head4 = (label) => `<tr><td colspan="4" class="p-3 border border-gray-300 font-bold bg-gray-100">${label}</td></tr>`;
+
             if(tbAkt) {
-                tbAkt.innerHTML = `<tr><td colspan="2" class="p-3 border border-gray-300 font-bold bg-gray-100">PENDAPATAN</td></tr>`;
-                rep.pendapatan.forEach(c => { tbAkt.innerHTML += `<tr><td class="p-2 pl-6 border border-gray-300">${c.kode} - ${c.nama}</td><td class="p-2 border border-gray-300 text-right">${formatRp(c.saldo)}</td></tr>`; });
-                tbAkt.innerHTML += `<tr><td class="p-3 border border-gray-300 font-bold text-right">TOTAL PENDAPATAN</td><td class="p-3 border border-gray-300 text-right font-bold">${formatRp(rep.totPendapatan)}</td></tr>`;
-                tbAkt.innerHTML += `<tr><td colspan="2" class="p-3 border border-gray-300 font-bold bg-gray-100 mt-4">BEBAN & PENGELUARAN</td></tr>`;
-                rep.beban.forEach(c => { tbAkt.innerHTML += `<tr><td class="p-2 pl-6 border border-gray-300">${c.kode} - ${c.nama}</td><td class="p-2 border border-gray-300 text-right">${formatRp(c.saldo)}</td></tr>`; });
-                tbAkt.innerHTML += `<tr><td class="p-3 border border-gray-300 font-bold text-right">TOTAL BEBAN</td><td class="p-3 border border-gray-300 text-right font-bold">${formatRp(rep.totBeban)}</td></tr>`;
-                let cSur = rep.surplusDefisit >= 0 ? 'bg-emerald-100 text-emerald-900' : 'bg-red-100 text-red-900';
-                tbAkt.innerHTML += `<tr class="${cSur}"><td class="p-3 border border-gray-300 font-bold text-lg">SURPLUS / (DEFISIT) BERSIH</td><td class="p-3 border border-gray-300 text-right font-bold text-lg">${formatRp(rep.surplusDefisit)}</td></tr>`;
+                let html = head4('PENGHASILAN');
+                rep.pendapatan.forEach(c => { html += r4(`${c.kode} - ${c.nama}`, c.tanpa, c.dengan, { indent: true }); });
+                html += r4('TOTAL PENGHASILAN', penghT, penghD);
+                html += r4('Aset neto yang berakhir pembatasannya (pelepasan)', relAkt, -relAkt, { indent: true });
+                html += r4('TOTAL PENGHASILAN DAN ASET NETO YANG BERAKHIR PEMBATASANNYA', penghT + relAkt, penghD - relAkt);
+                html += head4('BEBAN & PENGELUARAN');
+                rep.beban.forEach(c => { html += r4(`${c.kode} - ${c.nama}`, c.tanpa, 0, { indent: true }); });
+                html += r4('TOTAL BEBAN', bebanT, 0);
+                html += r4('SURPLUS / (DEFISIT) BERSIH', surT, surD, { big: true, bg: (surT + surD) >= 0 ? 'bg-emerald-100 text-emerald-900' : 'bg-red-100 text-red-900' });
+                html += head4('PERUBAHAN ASET NETO');
+                html += r4('Aset Neto Awal Periode', awalT, awalD, { indent: true });
+                html += r4('Surplus / (Defisit) Periode Ini', surT, surD, { indent: true });
+                html += r4('ASET NETO AKHIR PERIODE', akhirT, akhirD, { bg: 'bg-orange-50' });
+                tbAkt.innerHTML = html;
+            }
+
+            const wEl = document.getElementById('peringatan-lap');
+            if(wEl) {
+                const w = [];
+                if(akhirD < -1) w.push('Aset Neto Dengan Pembatasan bernilai negatif: pelepasan melebihi penghasilan terikat yang tercatat. Biasanya ada donasi lama yang belum dijurnal atau belum ditandai "Dengan Pembatasan".');
+                if(Math.abs(rep.totAset - rep.totKewajiban - rep.totEkuitasAkhir) > 1) w.push('Laporan posisi keuangan tidak seimbang (Aset - Kewajiban berbeda dari Aset Neto). Periksa jurnal yang tidak seimbang.');
+                wEl.innerHTML = w.map(t => `<div class="bg-amber-50 border border-amber-300 text-amber-900 rounded-lg p-3 mb-2"><i class="fas fa-exclamation-triangle mr-2"></i>${t}</div>`).join('');
+                wEl.classList.toggle('hidden', w.length === 0);
             }
 
             const tAs = document.getElementById('tb-aset'), tKw = document.getElementById('tb-kewajiban'), tEk = document.getElementById('tb-ekuitas');
@@ -1381,10 +1431,12 @@
                 tAs.innerHTML += `<tr class="bg-blue-50"><td class="p-3 border border-gray-300 font-bold">TOTAL ASET</td><td class="p-3 border border-gray-300 text-right font-bold whitespace-nowrap text-lg">${formatRp(rep.totAset)}</td></tr>`;
                 tKw.innerHTML = ''; rep.kewajiban.forEach(c => { tKw.innerHTML += `<tr><td class="p-2 border border-gray-300">${c.kode} - ${c.nama}</td><td class="p-2 border border-gray-300 text-right whitespace-nowrap">${formatRp(c.saldo)}</td></tr>`; });
                 tKw.innerHTML += `<tr class="bg-red-50"><td class="p-3 border border-gray-300 font-bold">TOTAL KEWAJIBAN</td><td class="p-3 border border-gray-300 text-right font-bold whitespace-nowrap text-lg">${formatRp(rep.totKewajiban)}</td></tr>`;
-                tEk.innerHTML = ''; rep.ekuitas.forEach(c => { tEk.innerHTML += `<tr><td class="p-2 border border-gray-300">${c.kode} - ${c.nama}</td><td class="p-2 border border-gray-300 text-right whitespace-nowrap">${formatRp(c.saldo)}</td></tr>`; });
-                if(rep.totEkuitasAwal !== 0 && rep.ekuitas.length === 0) { tEk.innerHTML += `<tr><td class="p-2 border border-gray-300">Surplus Masa Lalu</td><td class="p-2 border border-gray-300 text-right whitespace-nowrap">${formatRp(rep.totEkuitasAwal)}</td></tr>`; }
-                tEk.innerHTML += `<tr><td class="p-2 border border-gray-300 italic text-gray-600">Surplus Periode Ini</td><td class="p-2 border border-gray-300 text-right italic text-gray-600 whitespace-nowrap">${formatRp(rep.surplusDefisit)}</td></tr>`;
-                tEk.innerHTML += `<tr class="bg-orange-50"><td class="p-3 border border-gray-300 font-bold">TOTAL EKUITAS</td><td class="p-3 border border-gray-300 text-right font-bold whitespace-nowrap text-lg">${formatRp(rep.totEkuitasAkhir)}</td></tr>`;
+                tEk.innerHTML = '';
+                tEk.innerHTML += `<tr><td class="p-2 border border-gray-300">Aset Neto Tanpa Pembatasan</td><td class="p-2 border border-gray-300 text-right whitespace-nowrap">${formatRp(akhirT)}</td></tr>`;
+                tEk.innerHTML += `<tr><td class="p-2 border border-gray-300">Aset Neto Dengan Pembatasan</td><td class="p-2 border border-gray-300 text-right whitespace-nowrap">${formatRp(akhirD)}</td></tr>`;
+                const selEk = rep.totEkuitasAkhir - (akhirT + akhirD);
+                if(Math.abs(selEk) > 1) tEk.innerHTML += `<tr><td class="p-2 border border-gray-300 italic text-gray-600">Akun ekuitas lainnya</td><td class="p-2 border border-gray-300 text-right italic text-gray-600 whitespace-nowrap">${formatRp(selEk)}</td></tr>`;
+                tEk.innerHTML += `<tr class="bg-orange-50"><td class="p-3 border border-gray-300 font-bold">TOTAL ASET NETO</td><td class="p-3 border border-gray-300 text-right font-bold whitespace-nowrap text-lg">${formatRp(rep.totEkuitasAkhir)}</td></tr>`;
             }
         };
 
